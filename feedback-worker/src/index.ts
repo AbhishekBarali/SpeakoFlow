@@ -14,11 +14,15 @@
  *  - Rate limits per client address and in total, so a loop — or a person —
  *    cannot exhaust the GitHub API quota or bury real reports. Screenshots
  *    have their own global budget, since they are what grows the repository.
+ *  - An exact daily count (`gate.ts`). Past it, and for reports that look
+ *    automated, the report is filed under `held/` instead of as an issue, so
+ *    a script cannot fill the maintainer's inbox and nothing is lost.
  * The GitHub credential lives only here, as a Worker secret.
  */
 import {
   MAX_BODY_BYTES,
   attachmentPath,
+  heldPath,
   issueBody,
   issueLabels,
   issueTitle,
@@ -27,7 +31,14 @@ import {
   type StoredImages,
 } from "./feedback";
 import {
+  askGate,
+  gateRequest,
+  type Decision,
+  type GateNamespace,
+} from "./gate";
+import {
   GitHubError,
+  bytesToBase64,
   createIssue,
   resolveToken,
   uploadFile,
@@ -44,6 +55,8 @@ export interface Env extends GitHubEnv {
   GLOBAL_LIMIT?: RateLimiter;
   /** Reports carrying screenshots, all clients together. Bounds repo growth. */
   ATTACHMENT_LIMIT?: RateLimiter;
+  /** Exact daily counts: which reports may become issues. */
+  INBOX_GATE?: GateNamespace;
 }
 
 export interface Deps {
@@ -121,19 +134,44 @@ export async function handle(
 
   const now = deps.now();
   const feedback = result.feedback;
+  const report = await gateRequest(feedback);
+  let decision: Decision = { action: "issue", last: false };
+  let countedOn: string | null = null;
+  if (env.INBOX_GATE) {
+    try {
+      const today = now.toISOString().slice(0, 10);
+      const counted = await askGate(env.INBOX_GATE, report, today);
+      if (counted) {
+        decision = counted;
+        countedOn = counted.day;
+      }
+    } catch (error) {
+      // A broken counter must not cost anyone their report.
+      console.error(`gate failed: ${(error as Error).message}`);
+    }
+  }
+  // Not 429: the app words that as "try again in a minute", and this lasts
+  // until tomorrow. It words 503 as "try again later" and keeps the draft.
+  if (decision.action === "refuse") return json(503, { error: "try later" });
+
   try {
     const token = await resolveToken(
       env,
       deps.fetch,
       Math.floor(now.getTime() / 1000),
     );
+    if (decision.action === "hold") {
+      return await holdReport(env, token, feedback, decision.reason, now, deps);
+    }
     const images = await storeAttachments(env, token, feedback, now, deps);
     const number = await createIssue(
       env,
       token,
       {
         title: issueTitle(feedback),
-        body: issueBody(feedback, now, images),
+        body:
+          issueBody(feedback, now, images) +
+          (decision.last ? DAILY_LIMIT_NOTE : ""),
         labels: issueLabels(feedback),
       },
       deps.fetch,
@@ -152,10 +190,52 @@ export async function handle(
   } catch (error) {
     const status = error instanceof GitHubError ? error.status : 0;
     console.error(`feedback failed: ${(error as Error).message}`);
+    if (env.INBOX_GATE && countedOn) {
+      await askGate(env.INBOX_GATE, report, countedOn, decision.action).catch(
+        () => {},
+      );
+    }
     return json(status === 403 || status === 429 ? 503 : 502, {
       error: "could not file feedback",
     });
   }
+}
+
+const DAILY_LIMIT_NOTE =
+  "\n> [!NOTE]\n> Today's limit for new issues is used up. Later reports today may be in the `held` folder of this repository.\n";
+
+/**
+ * Commit the report as a file instead of opening an issue. A commit by the
+ * App does not email anyone. Screenshots are left out, and the sender is told
+ * so the same way as when one fails to upload.
+ */
+async function holdReport(
+  env: Env,
+  token: string,
+  feedback: Feedback,
+  reason: string,
+  now: Date,
+  deps: Deps,
+): Promise<Response> {
+  const dropped = feedback.attachments.length;
+  const text = `# ${issueTitle(feedback)}\n\nHeld: ${reason}\n\n${issueBody(
+    feedback,
+    now,
+    { urls: [], dropped },
+  )}`;
+  await uploadFile(
+    env,
+    token,
+    heldPath(now, (deps.randomId ?? randomId)()),
+    bytesToBase64(new TextEncoder().encode(text)),
+    `feedback: held (${reason})`,
+    deps.fetch,
+  );
+  console.log(`feedback held (${feedback.kind}, ${reason})`);
+  return json(
+    201,
+    dropped > 0 ? { ok: true, attachments_dropped: dropped } : { ok: true },
+  );
 }
 
 const randomId = (): string =>
@@ -208,6 +288,8 @@ async function storeAttachments(
   }
   return { urls, dropped: total - urls.length };
 }
+
+export { InboxGate } from "./gate";
 
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
