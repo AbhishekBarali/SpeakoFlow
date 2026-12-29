@@ -135,6 +135,9 @@ export function undo(
   if (!request.verified) state.unverified -= 1;
 }
 
+/** A decision and the day it was counted in, which an undo has to name. */
+export type Counted = Decision & { day: string };
+
 type GateMessage = GateRequest & {
   day: string;
   /** Set to take back an earlier decision instead of asking for one. */
@@ -169,7 +172,7 @@ export class InboxGate {
     const today = saved && saved.day >= day ? saved : emptyDay(day);
     const decision = decide(today, report);
     await this.state.storage.put("day", today);
-    return Response.json(decision);
+    return Response.json({ ...decision, day: today.day } satisfies Counted);
   }
 }
 
@@ -184,14 +187,10 @@ export interface GateNamespace {
 export async function askGate(
   gate: GateNamespace,
   report: GateRequest,
-  now: Date,
+  day: string,
   undoing?: "issue" | "hold",
-): Promise<Decision | null> {
-  const message: GateMessage = {
-    ...report,
-    day: now.toISOString().slice(0, 10),
-    undoing,
-  };
+): Promise<Counted | null> {
+  const message: GateMessage = { ...report, day, undoing };
   const response = await gate
     .get(gate.idFromName("all"))
     .fetch("https://gate/", {
@@ -199,5 +198,5 @@ export async function askGate(
       body: JSON.stringify(message),
     });
   if (!response.ok) throw new Error(`gate: HTTP ${response.status}`);
-  return (await response.json()) as Decision | null;
+  return (await response.json()) as Counted | null;
 }

@@ -214,15 +214,29 @@ describe("the daily gate", () => {
     for (let i = 0; i < ISSUES_PER_DAY; i++)
       await world.send({ message: `fake ${i}`, system: SYSTEM });
     const late = await gateRequest(parsed({ message: "late", system: SYSTEM }));
-    const yesterday = new Date("2026-12-28T23:59:59Z");
+    const yesterday = "2026-12-28";
     await askGate(inbox, late, yesterday, "issue");
     await askGate(inbox, late, yesterday, "hold");
     expect(await askGate(inbox, late, yesterday)).toEqual({
       action: "hold",
       reason: "daily limit",
+      day: "2026-12-29",
     });
     await world.send({ message: "one more", system: SYSTEM });
     expect(world.issues).toHaveLength(ISSUES_PER_DAY);
+  });
+
+  test("a report delayed past midnight can be retried after a failure", async () => {
+    const world = setup();
+    await world.send({ message: "first of the new day" });
+    world.now = new Date("2026-12-28T23:59:59Z");
+    world.failing = true;
+    await world.send({ message: "It crashed" });
+    world.failing = false;
+    world.now = new Date("2026-12-29T00:01:00Z");
+    await world.send({ message: "It crashed" });
+    expect(world.issues).toHaveLength(2);
+    expect(world.files).toHaveLength(0);
   });
 
   test("a held report survives a write conflict", async () => {

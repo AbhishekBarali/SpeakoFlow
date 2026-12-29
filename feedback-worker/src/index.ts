@@ -136,11 +136,15 @@ export async function handle(
   const feedback = result.feedback;
   const report = await gateRequest(feedback);
   let decision: Decision = { action: "issue", last: false };
-  let counted = false;
+  let countedOn: string | null = null;
   if (env.INBOX_GATE) {
     try {
-      decision = (await askGate(env.INBOX_GATE, report, now)) ?? decision;
-      counted = true;
+      const today = now.toISOString().slice(0, 10);
+      const counted = await askGate(env.INBOX_GATE, report, today);
+      if (counted) {
+        decision = counted;
+        countedOn = counted.day;
+      }
     } catch (error) {
       // A broken counter must not cost anyone their report.
       console.error(`gate failed: ${(error as Error).message}`);
@@ -186,8 +190,8 @@ export async function handle(
   } catch (error) {
     const status = error instanceof GitHubError ? error.status : 0;
     console.error(`feedback failed: ${(error as Error).message}`);
-    if (env.INBOX_GATE && counted) {
-      await askGate(env.INBOX_GATE, report, now, decision.action).catch(
+    if (env.INBOX_GATE && countedOn) {
+      await askGate(env.INBOX_GATE, report, countedOn, decision.action).catch(
         () => {},
       );
     }
