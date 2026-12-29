@@ -168,7 +168,10 @@ No logs, recordings, transcripts, settings, or identifiers are included.
 `feedback.speakoflow.com`, a small service the developer runs on Cloudflare
 Workers. It files the report as an issue in a private GitHub repository that
 only the developer can read, and stores attached screenshots as image files in
-that repository.
+that repository. When many reports arrive in a day, or one looks automated, it
+is saved there as a text file instead, without its screenshots. To spot
+repeats, the service keeps a one-way fingerprint of each message until the next
+day's first report.
 
 **Your IP address.** Cloudflare sees it, as it would for any website. The
 feedback service uses it only to limit how many reports one address can send a

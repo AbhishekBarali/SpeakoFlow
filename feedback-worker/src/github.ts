@@ -37,7 +37,7 @@ function headers(token: string): Record<string, string> {
 
 // ── base64url / DER helpers (Workers have no Buffer) ─────────────────────
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

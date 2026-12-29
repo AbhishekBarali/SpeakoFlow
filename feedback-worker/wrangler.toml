@@ -79,6 +79,19 @@ name = "ATTACHMENT_LIMIT"
 namespace_id = "7303"
 simple = { limit = 1, period = 60 }
 
+# Exact daily counts (src/gate.ts). The limits above are approximate and per
+# location; on 2026-12-28 a script filed 91 issues in under two hours through
+# them. The daily numbers are constants at the top of gate.ts. Reports over
+# them are committed under held/YYYY-MM/ in the feedback repository, which
+# needs the same Contents permission as screenshots.
+[[durable_objects.bindings]]
+name = "INBOX_GATE"
+class_name = "InboxGate"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["InboxGate"]
+
 [observability]
 enabled = true
 

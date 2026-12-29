@@ -292,6 +292,13 @@ export function attachmentPath(
   return `attachments/${month}/${stamp}-${id}-${index + 1}.${ATTACHMENT_EXTENSIONS[mediaType]}`;
 }
 
+/** Where a report that did not become an issue is kept. */
+export function heldPath(receivedAt: Date, id: string): string {
+  const iso = receivedAt.toISOString();
+  const stamp = iso.slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
+  return `held/${iso.slice(0, 7)}/${stamp}-${id}.md`;
+}
+
 /** What happened to the screenshots, for the issue body. */
 export interface StoredImages {
   urls: string[];
