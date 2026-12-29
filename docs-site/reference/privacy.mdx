@@ -46,7 +46,7 @@ Feedback is the one thing that reaches the developer, and only when you press Se
 
 No logs, recordings, transcripts, settings, or identifiers are included.
 
-The report goes over HTTPS to `feedback.speakoflow.com`, a small service the developer runs on Cloudflare Workers. It becomes an issue in a private GitHub repository, with any screenshots stored as image files beside it. When many reports arrive in a day, or one looks automated, it is saved there as a text file instead, without its screenshots. To spot repeats, the service keeps a one-way fingerprint of each message until the next day's first report. Your IP address is used only to limit how many reports one address can send a minute. It is not saved with the report or in the service's logs, and it is never passed to GitHub.
+The report goes over HTTPS to `feedback.speakoflow.com`, a small service the developer runs on Cloudflare Workers. It becomes an issue in a private GitHub repository, with any screenshots stored as image files beside it. When many reports arrive in a day, or one repeats an earlier message or looks automated, it is saved there as a text file instead, without its screenshots. To spot repeats, the service keeps a one-way fingerprint of each message until the next day's first report. Cloudflare's own backups of those fingerprints last up to 30 days. Your IP address is used only to limit how many reports one address can send a minute. It is not saved with the report or in the service's logs, and it is never passed to GitHub.
 
 Reports are kept until the developer deletes them. To have yours deleted, send another message through the dialog asking for it, from the same email if you left one.
 

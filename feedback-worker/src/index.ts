@@ -136,16 +136,19 @@ export async function handle(
   const feedback = result.feedback;
   const report = await gateRequest(feedback);
   let decision: Decision = { action: "issue", last: false };
+  let counted = false;
   if (env.INBOX_GATE) {
     try {
-      decision =
-        (await askGate(env.INBOX_GATE, "/decide", report, now)) ?? decision;
+      decision = (await askGate(env.INBOX_GATE, report, now)) ?? decision;
+      counted = true;
     } catch (error) {
       // A broken counter must not cost anyone their report.
       console.error(`gate failed: ${(error as Error).message}`);
     }
   }
-  if (decision.action === "refuse") return json(429, { error: "slow down" });
+  // Not 429: the app words that as "try again in a minute", and this lasts
+  // until tomorrow. It words 503 as "try again later" and keeps the draft.
+  if (decision.action === "refuse") return json(503, { error: "try later" });
 
   try {
     const token = await resolveToken(
@@ -183,8 +186,10 @@ export async function handle(
   } catch (error) {
     const status = error instanceof GitHubError ? error.status : 0;
     console.error(`feedback failed: ${(error as Error).message}`);
-    if (env.INBOX_GATE && decision.action === "issue") {
-      await askGate(env.INBOX_GATE, "/undo", report, now).catch(() => {});
+    if (env.INBOX_GATE && counted) {
+      await askGate(env.INBOX_GATE, report, now, decision.action).catch(
+        () => {},
+      );
     }
     return json(status === 403 || status === 429 ? 503 : 502, {
       error: "could not file feedback",

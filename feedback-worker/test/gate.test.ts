@@ -6,6 +6,7 @@ import {
   ISSUES_PER_DAY,
   InboxGate,
   UNVERIFIED_ISSUES_PER_DAY,
+  askGate,
   gateRequest,
   looksLikeApp,
   type GateNamespace,
@@ -49,6 +50,7 @@ function setup(inbox: GateNamespace = gate()) {
     files,
     now: new Date("2026-12-29T10:00:00Z"),
     failing: false,
+    conflicts: 0,
     send: async (body: Record<string, unknown>) => {
       const env: Env = {
         FEEDBACK_REPO: "owner/feedback",
@@ -75,6 +77,8 @@ function setup(inbox: GateNamespace = gate()) {
               issues.push(sent);
               return Response.json({ number: issues.length }, { status: 201 });
             }
+            if (world.conflicts-- > 0)
+              return new Response("{}", { status: 409 });
             files.push({
               path: url.split("/contents/")[1],
               text: Buffer.from(sent.content, "base64").toString("utf8"),
@@ -172,7 +176,7 @@ describe("the daily gate", () => {
     const world = setup();
     for (let i = 0; i < HELD_PER_DAY; i++)
       expect((await world.send({ message: "probe" })).status).toBe(201);
-    expect((await world.send({ message: "probe" })).status).toBe(429);
+    expect((await world.send({ message: "probe" })).status).toBe(503);
     expect(world.files).toHaveLength(HELD_PER_DAY);
   });
 
@@ -192,6 +196,40 @@ describe("the daily gate", () => {
     world.failing = false;
     await world.send({ message: "It crashed" });
     expect(world.issues).toHaveLength(1);
+  });
+
+  test("an outage does not use up the held files", async () => {
+    const world = setup();
+    world.failing = true;
+    for (let i = 0; i < HELD_PER_DAY; i++)
+      await world.send({ message: "probe" });
+    world.failing = false;
+    expect((await world.send({ message: "probe" })).status).toBe(201);
+    expect(world.files).toHaveLength(1);
+  });
+
+  test("yesterday's requests cannot reset today's counts", async () => {
+    const inbox = gate();
+    const world = setup(inbox);
+    for (let i = 0; i < ISSUES_PER_DAY; i++)
+      await world.send({ message: `fake ${i}`, system: SYSTEM });
+    const late = await gateRequest(parsed({ message: "late", system: SYSTEM }));
+    const yesterday = new Date("2026-12-28T23:59:59Z");
+    await askGate(inbox, late, yesterday, "issue");
+    await askGate(inbox, late, yesterday, "hold");
+    expect(await askGate(inbox, late, yesterday)).toEqual({
+      action: "hold",
+      reason: "daily limit",
+    });
+    await world.send({ message: "one more", system: SYSTEM });
+    expect(world.issues).toHaveLength(ISSUES_PER_DAY);
+  });
+
+  test("a held report survives a write conflict", async () => {
+    const world = setup();
+    world.conflicts = 2;
+    expect((await world.send({ message: "probe" })).status).toBe(201);
+    expect(world.files).toHaveLength(1);
   });
 
   test("a broken gate files the issue anyway", async () => {

@@ -116,16 +116,30 @@ export function decide(state: DayState, request: GateRequest): Decision {
 }
 
 /**
- * Takes back an issue GitHub refused, so the person's retry is not mistaken
- * for a repeat. Mutates `state`.
+ * Takes back a place GitHub refused to fill, so an outage does not use up the
+ * day and the person's retry is not mistaken for a repeat. Mutates `state`.
  */
-export function undo(state: DayState, request: GateRequest): void {
+export function undo(
+  state: DayState,
+  request: GateRequest,
+  action: "issue" | "hold",
+): void {
+  if (action === "hold") {
+    state.held = Math.max(0, state.held - 1);
+    return;
+  }
   const index = state.seen.indexOf(request.digest);
   if (index === -1) return;
   state.seen.splice(index, 1);
   state.issues -= 1;
   if (!request.verified) state.unverified -= 1;
 }
+
+type GateMessage = GateRequest & {
+  day: string;
+  /** Set to take back an earlier decision instead of asking for one. */
+  undoing?: "issue" | "hold";
+};
 
 interface Storage {
   get<T>(key: string): Promise<T | undefined>;
@@ -140,14 +154,20 @@ export class InboxGate {
   constructor(private readonly state: { storage: Storage }) {}
 
   async fetch(request: Request): Promise<Response> {
-    const { day, ...report } = (await request.json()) as GateRequest & {
-      day: string;
-    };
+    const { day, undoing, ...report } = (await request.json()) as GateMessage;
     const saved = await this.state.storage.get<DayState>("day");
-    const today = saved?.day === day ? saved : emptyDay(day);
-    const undoing = new URL(request.url).pathname === "/undo";
-    const decision = undoing ? null : decide(today, report);
-    if (undoing) undo(today, report);
+    if (undoing) {
+      // Yesterday's failure has nothing to give back to today.
+      if (saved?.day === day) {
+        undo(saved, report, undoing);
+        await this.state.storage.put("day", saved);
+      }
+      return Response.json(null);
+    }
+    // A request delayed past midnight counts towards the newer day, so the
+    // day only ever moves forward.
+    const today = saved && saved.day >= day ? saved : emptyDay(day);
+    const decision = decide(today, report);
     await this.state.storage.put("day", today);
     return Response.json(decision);
   }
@@ -160,18 +180,23 @@ export interface GateNamespace {
   };
 }
 
-/** Asks the one shared gate. `path` is "/decide" or "/undo". */
+/** Asks the one shared gate, or takes back what it granted (`undoing`). */
 export async function askGate(
   gate: GateNamespace,
-  path: "/decide" | "/undo",
   report: GateRequest,
   now: Date,
+  undoing?: "issue" | "hold",
 ): Promise<Decision | null> {
+  const message: GateMessage = {
+    ...report,
+    day: now.toISOString().slice(0, 10),
+    undoing,
+  };
   const response = await gate
     .get(gate.idFromName("all"))
-    .fetch(`https://gate${path}`, {
+    .fetch("https://gate/", {
       method: "POST",
-      body: JSON.stringify({ ...report, day: now.toISOString().slice(0, 10) }),
+      body: JSON.stringify(message),
     });
   if (!response.ok) throw new Error(`gate: HTTP ${response.status}`);
   return (await response.json()) as Decision | null;

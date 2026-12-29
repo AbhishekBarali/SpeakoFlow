@@ -249,6 +249,9 @@ export async function createIssue(
  * through the viewer's own GitHub session every time it is loaded — so the
  * image shows for anyone who can see the repository and for nobody else.
  *
+ * Two reports saved at the same moment race for the branch and GitHub answers
+ * one of them 409, so that answer alone is tried again a few times.
+ *
  * Needs Contents: Read and write on the App or token, on top of Issues.
  */
 export async function uploadFile(
@@ -260,17 +263,21 @@ export async function uploadFile(
   fetchImpl: Fetch,
 ): Promise<string> {
   const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-  const response = await expectOk(
-    await fetchImpl(
-      `${API}/repos/${env.FEEDBACK_REPO}/contents/${encodedPath}`,
-      {
-        method: "PUT",
-        headers: { ...headers(token), "Content-Type": "application/json" },
-        body: JSON.stringify({ message, content: base64 }),
-      },
-    ),
-    "uploading an attachment",
-  );
+  const put = () =>
+    fetchImpl(`${API}/repos/${env.FEEDBACK_REPO}/contents/${encodedPath}`, {
+      method: "PUT",
+      headers: { ...headers(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ message, content: base64 }),
+    });
+  let attempt = await put();
+  for (let retry = 1; attempt.status === 409 && retry <= 3; retry++) {
+    // Random, so the reports that collided do not collide again.
+    await new Promise((done) =>
+      setTimeout(done, retry * (50 + Math.random() * 200)),
+    );
+    attempt = await put();
+  }
+  const response = await expectOk(attempt, "uploading a file");
   const result = (await response.json()) as {
     content?: { html_url?: string };
   };
